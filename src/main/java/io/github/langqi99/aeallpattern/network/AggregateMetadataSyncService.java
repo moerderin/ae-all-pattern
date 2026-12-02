@@ -30,8 +30,9 @@ public final class AggregateMetadataSyncService {
                         entry.libraryId(), entry.catalystId(), entry.machineTranslationKey(),
                         entry.contentHash(), entry.recipeCount(), entry.seriesHash(), entry.batchSize(),
                         entry.batchIndex(), entry.batchCount(), entry.totalRecipeCount(),
-                        entry.batchCount() == 1
-                                && AggregateStartupRefreshState.isRequired(player.getServer(), entry.libraryId())))
+                        // Server-only build: never ask clients to rescan on login. A rescan
+                        // replaces the saved recipes with whatever one client's viewer finds.
+                        false))
                 .toList();
         BindingNetwork.sendToPlayer(player, new AggregateMetadataPayload(entries));
     }
