@@ -6,7 +6,7 @@ name: Release
 # that should ship. Versions with a suffix (e.g. 0.2.8-beta.1-pi.1) become pre-releases.
 on:
   push:
-    branches: [main, mc/1.20.1]
+    branches: [main, mc/1.20.1, server-only-0.2.6]
   workflow_dispatch:
 
 permissions:
