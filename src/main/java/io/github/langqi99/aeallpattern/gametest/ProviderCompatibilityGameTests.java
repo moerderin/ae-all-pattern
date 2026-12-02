@@ -58,6 +58,49 @@ public final class ProviderCompatibilityGameTests {
         return stack;
     }
 
+    /**
+     * ExtendedAE Plus marks provider patterns for Smart Doubling in a TAIL inject on
+     * updatePatterns, which our cancelling HEAD inject skips. The provider must still hand
+     * the crafting planner patterns that carry the provider's Smart Doubling setting.
+     */
+    @GameTest(batch = "provider_compat", template = "empty", timeoutTicks = 60)
+    public static void smartDoublingReachesProviderPatterns(GameTestHelper helper) {
+        Class<?> holder;
+        Class<?> aware;
+        try {
+            holder = Class.forName("com.extendedae_plus.api.smartDoubling.ISmartDoublingHolder");
+            aware = Class.forName("com.extendedae_plus.api.smartDoubling.ISmartDoublingAwarePattern");
+        } catch (ClassNotFoundException absent) { helper.succeed(); return; }
+        var pos = new BlockPos(1, 1, 1);
+        helper.setBlock(pos, appeng.core.definitions.AEBlocks.PATTERN_PROVIDER.block());
+        helper.runAfterDelay(5, () -> {
+            try {
+                var provider = (appeng.blockentity.crafting.PatternProviderBlockEntity)
+                        helper.getLevel().getBlockEntity(helper.absolutePos(pos));
+                var logic = provider.getLogic();
+                helper.assertTrue(holder.isInstance(logic), "ExtendedAE Plus did not extend the provider logic");
+                holder.getMethod("eap$setSmartDoubling", boolean.class).invoke(logic, true);
+                var encoded = appeng.api.crafting.PatternDetailsHelper.encodeProcessingPattern(
+                        new GenericStack[] {new GenericStack(AEItemKey.of(Items.COBBLESTONE), 1)},
+                        new GenericStack[] {new GenericStack(AEItemKey.of(Items.STONE), 1)});
+                logic.getPatternInv().setItemDirect(0, encoded);
+                logic.updatePatterns();
+                var patterns = logic.getAvailablePatterns();
+                helper.assertTrue(patterns.size() == 1, "Provider did not publish the processing pattern: " + patterns.size());
+                var pattern = patterns.get(0);
+                helper.assertTrue(aware.isInstance(pattern), "Processing pattern is not Smart Doubling aware");
+                helper.assertTrue((boolean) aware.getMethod("eap$allowScaling").invoke(pattern),
+                        "Smart Doubling is on for the provider but its pattern does not allow scaling");
+
+                holder.getMethod("eap$setSmartDoubling", boolean.class).invoke(logic, false);
+                logic.updatePatterns();
+                helper.assertTrue(!(boolean) aware.getMethod("eap$allowScaling").invoke(logic.getAvailablePatterns().get(0)),
+                        "Smart Doubling is off for the provider but its pattern still allows scaling");
+                helper.succeed();
+            } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+        });
+    }
+
     @GameTest(batch = "provider_compat", template = "empty", timeoutTicks = 100)
     public static void ecoPublishesAggregateAndDoesNotDuplicateOnRefresh(GameTestHelper helper) {
         var block = BuiltInRegistries.BLOCK.getOptional(id("neoecoae:crafting_pattern_bus"));
