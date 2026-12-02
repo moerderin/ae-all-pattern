@@ -11,6 +11,7 @@ import appeng.util.inv.AppEngInternalInventory;
 import io.github.langqi99.aeallpattern.aggregate.AggregatePatternExpander;
 import io.github.langqi99.aeallpattern.aggregate.AggregatePatternMarkerDetails;
 import io.github.langqi99.aeallpattern.aggregate.AggregateProviderRefreshService;
+import io.github.langqi99.aeallpattern.compat.SmartDoublingCompat;
 import io.github.langqi99.aeallpattern.compat.TechStartPatternCompat;
 import java.util.List;
 import java.util.Set;
@@ -95,6 +96,9 @@ public abstract class PatternProviderLogicMixin {
         // Skip the network refresh when nothing actually changed: with an 18k-pattern aggregate
         // every unconditional requestUpdate forces AE2 to rebuild its whole crafting index on
         // the next terminal open, which is the reported lag. Only publish on real changes.
+        // Cancelling below also skips ExtendedAE Plus's TAIL inject that marks patterns for
+        // Smart Doubling, so apply that marking here.
+        SmartDoublingCompat.apply(this, patterns);
         if (!aeallpattern$lastPublished.equals(patterns)) {
             aeallpattern$lastPublished = List.copyOf(patterns);
             ICraftingProvider.requestUpdate(mainNode);
