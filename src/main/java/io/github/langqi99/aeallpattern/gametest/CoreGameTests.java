@@ -2051,6 +2051,63 @@ public final class CoreGameTests {
         });
     }
 
+    @GameTest(template = "empty", timeoutTicks = 100)
+    public static void mePackagingProviderSkipsDisabledAggregateRecipes(GameTestHelper helper) {
+        var crafter = BuiltInRegistries.BLOCK.getOptional(
+                new ResourceLocation("packagedexcrafting", "ender_crafter"));
+        var providerBlock = BuiltInRegistries.BLOCK.getOptional(
+                new ResourceLocation("packagedauto", "packaging_provider"));
+        if (crafter.isEmpty() || providerBlock.isEmpty()) {
+            helper.succeed();
+            return;
+        }
+        BlockPos crafterPos = new BlockPos(0, 1, 0);
+        helper.setBlock(crafterPos, crafter.get());
+        BlockEntity machine = Objects.requireNonNull(blockEntity(helper, crafterPos));
+        var adapter = MachineAdapterRegistry.find(helper.getLevel(), machine).orElseThrow();
+        RecipeSnapshot snapshot = RecipeIndexService.catalog(helper.getLevel(), machine, adapter).recipes().get(0);
+        AggregateRecipe kept = AggregateRecipe.from(snapshot);
+        AggregateRecipe disabled = new AggregateRecipe(
+                "selection-disabled-copy", kept.recipeId(), kept.kind(), kept.inputs(), kept.inputSlots(),
+                kept.outputs(), kept.probabilisticOutputMask(), kept.processingTicks());
+        var server = helper.getLevel().getServer();
+        // A catalyst of its own: the library keeps one entry per catalyst, so sharing the
+        // Ender Crafter's would overwrite the catalog other tests are using.
+        AggregatePatternRef ref = AggregatePatternLibrary.get(server).put(server,
+                new ResourceLocation("aeallpattern", "selection_test"),
+                "block.packagedexcrafting.ender_crafter", List.of(kept, disabled));
+        ItemStack aggregate = new ItemStack(ModItems.AGGREGATE_PATTERN.get());
+        ModDataComponents.setAggregatePattern(aggregate, ref);
+        ItemStack partial = aggregate.copy();
+        ModDataComponents.setAggregatePatternSelection(partial,
+                new AggregatePatternSelection(false, List.of(disabled.patternId())));
+
+        BlockPos providerPos = new BlockPos(1, 1, 0);
+        helper.setBlock(providerPos, providerBlock.get());
+        helper.runAfterDelay(5, () -> setPackagingProviderPattern(helper, providerPos, partial));
+        helper.runAfterDelay(15, () -> {
+            assertValueEqual(helper, packagingRecipeCount(helper, providerPos), 1,
+                    "ME packaging provider published a switched-off aggregate recipe");
+            setPackagingProviderPattern(helper, providerPos, aggregate);
+        });
+        helper.runAfterDelay(25, () -> {
+            assertValueEqual(helper, packagingRecipeCount(helper, providerPos), 2,
+                    "ME packaging provider lost recipes from a fully enabled aggregate pattern");
+            helper.succeed();
+        });
+    }
+
+    private static void setPackagingProviderPattern(GameTestHelper helper, BlockPos pos, ItemStack stack) {
+        BlockEntity provider = Objects.requireNonNull(blockEntity(helper, pos));
+        try {
+            Object handler = provider.getClass().getMethod("getItemHandler").invoke(provider);
+            handler.getClass().getMethod("setStackInSlot", int.class, ItemStack.class)
+                    .invoke(handler, 0, stack.copy());
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException("Unable to fill the ME packaging provider", error);
+        }
+    }
+
     private static int packagingRecipeCount(GameTestHelper helper, BlockPos pos) {
         BlockEntity provider = Objects.requireNonNull(blockEntity(helper, pos));
         try {
