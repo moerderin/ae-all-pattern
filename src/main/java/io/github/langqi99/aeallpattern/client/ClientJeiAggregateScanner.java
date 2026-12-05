@@ -563,6 +563,9 @@ public final class ClientJeiAggregateScanner {
     }
 
     private static void upload(List<AggregateRecipe> recipes, ScanTarget target) {
+        if (EssenceforgeSplit.CONTROLLER.equals(target.catalystId())) {
+            EssenceforgeSplit.logResult(recipes);
+        }
         if (recipes.isEmpty() && target.replacementLibraryId() == null) {
             show("message.aeallpattern.generator.no_item_recipes");
             return;
@@ -725,6 +728,19 @@ public final class ClientJeiAggregateScanner {
                     valid = false;
                     return;
                 }
+            }
+            if (EssenceforgeSplit.CONTROLLER.equals(target.catalystId())) {
+                // Project Infinity: split before the 27-output cut, one ether-only child per essence.
+                List<GenericStack> allOutputs = slots.getSlotViews(RecipeIngredientRole.OUTPUT).stream()
+                        .map(slot -> scanOutput(slot, kind))
+                        .flatMap(Optional::stream)
+                        .map(ScannedOutput::stack)
+                        .toList();
+                destination.addAll(EssenceforgeSplit.children(
+                        category.getRegistryName(recipe),
+                        inputSlots.stream().map(AggregateInputSlot::primary).toList(),
+                        allOutputs, seen));
+                return;
             }
             List<ScannedOutput> scannedOutputs = slots.getSlotViews(RecipeIngredientRole.OUTPUT).stream()
                     .map(slot -> scanOutput(slot, kind))

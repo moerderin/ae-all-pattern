@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Apply ExtendedAE Plus Smart Doubling marks to provider patterns before AE All Pattern cancels `updatePatterns`, so Smart Doubling works on normal AE2/ExtendedAE pattern providers.
+- Server: an empty aggregate refresh from a client no longer overwrites a saved library that still has recipes (stock clients rescan packaged crafters with no result after a restart).
+- Project Infinity: the Masterful Machinery Essenceforge scan publishes one ether-only child per essence (Tier 4 seed sets, set list in `config/aeallpattern-essenceforge.txt`), because AE2 only treats a pattern's first output as craftable. Client-side only.
 - Restore Aggregate Pattern recipes in ME Packaging Providers after a restart or chunk reload, and update loaded providers when a catalog is replaced.
 - World-entry rescans now use the same workstation mapping as a first scan, and keep the saved catalog when the recipe viewer cannot find or read the machine's recipes.
 
