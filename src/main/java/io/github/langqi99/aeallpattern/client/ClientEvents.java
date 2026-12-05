@@ -37,6 +37,7 @@ public final class ClientEvents {
             MinecraftForge.EVENT_BUS.addListener(ClientJeiAggregateScanner::onRightClickBlock);
             MinecraftForge.EVENT_BUS.addListener(ClientJeiAggregateScanner::onClientTick);
             MinecraftForge.EVENT_BUS.addListener(AggregateStartupRefreshService::onClientTick);
+            MinecraftForge.EVENT_BUS.addListener(EssenceforgeSplit::onClientTick);
         }
         if (Boolean.getBoolean("aeallpattern.clientSmokeTest")) {
             MinecraftForge.EVENT_BUS.addListener(ClientEvents::runClientSmokeTest);
