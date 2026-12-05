@@ -1,3 +1,5 @@
+> **DEPRECATED.** This fork's custom line is no longer maintained. Use the `mc/1.20.1` branch of https://github.com/selbereth/ae-all-pattern, which carries these fixes, and the ready-to-install jar in https://github.com/selbereth/minecraft-super (`releases/ae-all-pattern/`).
+
 # AE All Pattern | AE 全样板
 
 [![Minecraft 1.20.1](https://img.shields.io/badge/Minecraft-1.20.1-62b47a?style=flat-square)](https://www.minecraft.net/)
