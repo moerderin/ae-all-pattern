@@ -7,6 +7,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 
 /** Resolves recipe-viewer workstations that differ from the clicked block. */
 public final class ClientRecipeMachineResolver {
@@ -69,6 +70,16 @@ public final class ClientRecipeMachineResolver {
         ResourceLocation catalystId = catalystAlias(blockId);
         ItemStack catalyst = BuiltInRegistries.ITEM.get(catalystId).getDefaultInstance();
         return catalyst.isEmpty() ? block.asItem().getDefaultInstance() : catalyst;
+    }
+
+    // Project Infinity fix: the startup refresh must use the same recipe-viewer alias as the
+    // interactive generator scan, or aliased machines (packaged crafters) find no recipes.
+    public static ItemStack refreshCatalyst(ResourceLocation catalystId, Block block) {
+        ItemStack catalyst = BuiltInRegistries.ITEM.get(catalystAlias(catalystId)).getDefaultInstance();
+        if (!catalyst.isEmpty()) {
+            return catalyst;
+        }
+        return block == null ? ItemStack.EMPTY : block.asItem().getDefaultInstance();
     }
 
     static ResourceLocation catalystAlias(ResourceLocation blockId) {

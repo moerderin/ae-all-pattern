@@ -82,7 +82,7 @@ public final class EmiAggregateScanner {
         }
         try {
             Block block = BuiltInRegistries.BLOCK.get(entry.catalystId());
-            ItemStack machine = block == null ? ItemStack.EMPTY : block.asItem().getDefaultInstance();
+            ItemStack machine = ClientRecipeMachineResolver.refreshCatalyst(entry.catalystId(), block);
             if (machine.isEmpty()
                     || (block == Blocks.AIR
                             && !entry.catalystId().equals(BuiltInRegistries.BLOCK.getKey(Blocks.AIR)))) {

@@ -2,6 +2,7 @@ package io.github.langqi99.aeallpattern.machine;
 
 import appeng.api.networking.IManagedGridNode;
 import io.github.langqi99.aeallpattern.AeAllPattern;
+import io.github.langqi99.aeallpattern.aggregate.AggregateProviderRefreshService;
 import io.github.langqi99.aeallpattern.registry.ModDataComponents;
 import io.github.langqi99.aeallpattern.registry.ModItems;
 import java.lang.reflect.Constructor;
@@ -53,9 +54,46 @@ public final class PackagedAutoAggregateCompat {
             List<Object> recipeList = (List<Object>) provider.getClass().getField("recipeList").get(provider);
             recipeList.clear();
             recipeList.addAll(PackagedCraftingAdapter.packageRecipeInfos(level, stack));
+            trackForRefresh(provider, level);
             provider.getClass().getMethod("postPatternChange").invoke(provider);
         } catch (ReflectiveOperationException | RuntimeException error) {
             AeAllPattern.LOGGER.debug("Failed to refresh aggregate recipes in ME packaging provider", error);
+        }
+    }
+
+    // Project Infinity fix: PackagedAuto loads the provider's inventory before the block entity
+    // has a level, so refreshRecipeList bails out on chunk load and recipeList stays empty until
+    // the slot changes. Rebuild it when AE2 first asks for patterns, and register the provider so
+    // library refreshes (All Pattern Generator) republish its patterns without re-inserting.
+    private static void rebuildRecipeList(Object provider, ServerLevel level, List<Object> recipeList)
+            throws ReflectiveOperationException {
+        Object handler = provider.getClass().getMethod("getItemHandler").invoke(provider);
+        ItemStack stack = (ItemStack) handler.getClass()
+                .getMethod("getStackInSlot", int.class).invoke(handler, 0);
+        recipeList.clear();
+        if (isAggregatePattern(stack)) {
+            recipeList.addAll(PackagedCraftingAdapter.packageRecipeInfos(level, stack));
+        }
+    }
+
+    private static void trackForRefresh(Object provider, ServerLevel level) {
+        AggregateProviderRefreshService.track(level.getServer(), provider,
+                PackagedAutoAggregateCompat::refreshTrackedProvider);
+    }
+
+    private static void refreshTrackedProvider(Object provider) {
+        try {
+            if (!(provider instanceof BlockEntity blockEntity) || blockEntity.isRemoved()
+                    || !(blockEntity.getLevel() instanceof ServerLevel level)
+                    || !hasAggregatePattern(provider)) {
+                return;
+            }
+            @SuppressWarnings("unchecked")
+            List<Object> recipeList = (List<Object>) provider.getClass().getField("recipeList").get(provider);
+            rebuildRecipeList(provider, level, recipeList);
+            provider.getClass().getMethod("postPatternChange").invoke(provider);
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            AeAllPattern.LOGGER.debug("Failed to refresh tracked ME packaging provider", error);
         }
     }
 
@@ -82,7 +120,12 @@ public final class PackagedAutoAggregateCompat {
             Method getPatterns = recipeInfoType.getMethod("getPatterns");
             Method getExtraPatterns = recipeInfoType.getMethod("getExtraPatterns");
 
-            List<?> recipes = (List<?>) provider.getClass().getField("recipeList").get(provider);
+            @SuppressWarnings("unchecked")
+            List<Object> recipes = (List<Object>) provider.getClass().getField("recipeList").get(provider);
+            if (recipes.isEmpty()) {
+                rebuildRecipeList(provider, level, recipes);
+            }
+            trackForRefresh(provider, level);
             List<Object> result = new ArrayList<>();
             for (Object recipe : recipes) {
                 if ((boolean) isPackageable.invoke(recipe)) {
