@@ -1,5 +1,6 @@
 package io.github.langqi99.aeallpattern.network;
 
+import io.github.langqi99.aeallpattern.AeAllPattern;
 import io.github.langqi99.aeallpattern.aggregate.AggregatePatternLibrary;
 import io.github.langqi99.aeallpattern.aggregate.AggregatePatternData;
 import io.github.langqi99.aeallpattern.aggregate.AggregatePatternExpander;
@@ -58,6 +59,17 @@ public final class AggregateGenerationService {
         }
         var library = AggregatePatternLibrary.get(Objects.requireNonNull(player.getServer()));
         boolean refresh = payload.replacementLibraryId() != null;
+        // Project Infinity fix: a client recipe-viewer refresh that finds no recipes (for example
+        // the startup refresh looking up a packaged crafter that JEI has no category for) must not
+        // overwrite a saved aggregate library that still has recipes.
+        if (refresh && recipes.isEmpty() && library.find(payload.replacementLibraryId())
+                .map(entry -> entry.recipeCount() > 0).orElse(false)) {
+            AeAllPattern.LOGGER.warn("Ignoring empty aggregate refresh for {} ({}); keeping saved recipes",
+                    payload.replacementLibraryId(), payload.catalystId());
+            AggregateStartupRefreshState.markComplete(player.getServer(), payload.replacementLibraryId());
+            AggregateMetadataSyncService.sendToOnlinePlayers(player.getServer());
+            return;
+        }
         var ref = refresh
                 ? library.replace(player.getServer(), payload.replacementLibraryId(),
                         payload.catalystId(), payload.machineTranslationKey(), recipes)
