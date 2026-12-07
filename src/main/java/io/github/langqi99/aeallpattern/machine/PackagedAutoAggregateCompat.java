@@ -1,8 +1,13 @@
 package io.github.langqi99.aeallpattern.machine;
 
+import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.IManagedGridNode;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.GenericStack;
 import io.github.langqi99.aeallpattern.AeAllPattern;
 import io.github.langqi99.aeallpattern.aggregate.AggregateProviderRefreshService;
+import io.github.langqi99.aeallpattern.aggregate.IgnoreInputNbtInput;
 import io.github.langqi99.aeallpattern.registry.ModDataComponents;
 import io.github.langqi99.aeallpattern.registry.ModItems;
 import java.lang.reflect.Constructor;
@@ -17,6 +22,7 @@ import java.util.WeakHashMap;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
 /** Dependency-free bridge for aggregate patterns in PackagedAuto's ME packaging provider. */
@@ -33,14 +39,17 @@ public final class PackagedAutoAggregateCompat {
     }
 
     public static boolean hasAggregatePattern(Object provider) {
+        return isAggregatePattern(aggregatePatternStack(provider));
+    }
+
+    private static ItemStack aggregatePatternStack(Object provider) {
         try {
             Object handler = provider.getClass().getMethod("getItemHandler").invoke(provider);
-            ItemStack stack = (ItemStack) handler.getClass()
+            return (ItemStack) handler.getClass()
                     .getMethod("getStackInSlot", int.class).invoke(handler, 0);
-            return isAggregatePattern(stack);
         } catch (ReflectiveOperationException | RuntimeException error) {
             AeAllPattern.LOGGER.debug("Failed to inspect ME packaging provider pattern", error);
-            return false;
+            return ItemStack.EMPTY;
         }
     }
 
@@ -130,12 +139,25 @@ public final class PackagedAutoAggregateCompat {
 
             List<?> recipes = (List<?>) provider.getClass().getField("recipeList").get(provider);
             List<Object> result = new ArrayList<>();
+            boolean ignoreInputNbt = ModDataComponents.getAggregatePatternOptionsOrDefault(
+                    aggregatePatternStack(provider)).ignoreInputComponents();
+            List<Class<?>> packageItemTypes = ignoreInputNbt
+                    ? List.of(
+                            Class.forName("thelm.packagedauto.api.IPackageItem", false, loader),
+                            Class.forName("thelm.packagedauto.api.IVolumePackageItem", false, loader))
+                    : List.of();
             for (Object recipe : recipes) {
                 if ((boolean) isPackageable.invoke(recipe)) {
+                    int first = result.size();
                     addPackagePatterns(result, (List<?>) getPatterns.invoke(recipe), packageDetails,
                             level.registryAccess());
                     addPackagePatterns(result, (List<?>) getExtraPatterns.invoke(recipe), packageDetails,
                             level.registryAccess());
+                    if (ignoreInputNbt) {
+                        for (Object details : result.subList(first, result.size())) {
+                            ignoreInputNbt(details, packageItemTypes);
+                        }
+                    }
                 }
                 if ((boolean) isCraftable.invoke(recipe)) {
                     result.add(newPatternDetails(recipeDetails, recipe, level.registryAccess()));
@@ -145,6 +167,73 @@ public final class PackagedAutoAggregateCompat {
         } catch (ReflectiveOperationException | RuntimeException error) {
             AeAllPattern.LOGGER.debug("Failed to publish aggregate package workflow", error);
             return originalPatterns;
+        }
+    }
+
+    /**
+     * Applies the aggregate pattern's "Ignore input NBT" option to one package pattern. The
+     * provider turns a pushed package pattern into a package without reading the pushed items,
+     * and the crafter later gets the recipe's own inputs, so only AE2's matching changes. Package
+     * items stay strict: their NBT names the recipe they hold.
+     */
+    private static void ignoreInputNbt(Object details, List<Class<?>> packageItemTypes) {
+        try {
+            // PackagedAuto keeps the inputs in a public final array, the one getInputs() returns.
+            IPatternDetails.IInput[] inputs =
+                    (IPatternDetails.IInput[]) details.getClass().getField("inputs").get(details);
+            for (int index = 0; index < inputs.length; index++) {
+                inputs[index] = relaxPackageInput(inputs[index], packageItemTypes);
+            }
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            // Leave the pattern strict rather than drop the whole package workflow.
+            AeAllPattern.LOGGER.debug("Failed to relax package pattern inputs", error);
+        }
+    }
+
+    /**
+     * Returns the input relaxed to accept any NBT, or unchanged when it must stay strict. Only
+     * inputs whose recipe item has no NBT are relaxed: the crafter always gets the recipe's own
+     * item, so relaxing a tagged one (an enchanted book, a charged tool) would turn any copy into
+     * that exact item.
+     */
+    public static IPatternDetails.IInput relaxPackageInput(
+            IPatternDetails.IInput input, List<Class<?>> packageItemTypes) {
+        GenericStack[] possible = input.getPossibleInputs();
+        if (possible.length == 0) {
+            return input;
+        }
+        for (GenericStack stack : possible) {
+            if (!(stack.what() instanceof AEItemKey key) || key.getTag() != null) {
+                return input;
+            }
+            for (Class<?> packageItemType : packageItemTypes) {
+                if (packageItemType.isInstance(key.getItem())) {
+                    return input;
+                }
+            }
+        }
+        return new IgnoreInputNbtInput(new RecipeItemRemainderInput(input));
+    }
+
+    /**
+     * Reports the leftover of the recipe's own item, whatever stored copy was used: that is the
+     * item the crafter gets, so it is the leftover AE2 will see come back.
+     */
+    private record RecipeItemRemainderInput(IPatternDetails.IInput delegate) implements IPatternDetails.IInput {
+        @Override
+        public GenericStack[] getPossibleInputs() { return delegate.getPossibleInputs(); }
+
+        @Override
+        public long getMultiplier() { return delegate.getMultiplier(); }
+
+        @Override
+        public boolean isValid(AEKey key, Level level) {
+            return delegate.isValid(key, level);
+        }
+
+        @Override
+        public AEKey getRemainingKey(AEKey key) {
+            return delegate.getRemainingKey(delegate.getPossibleInputs()[0].what());
         }
     }
 

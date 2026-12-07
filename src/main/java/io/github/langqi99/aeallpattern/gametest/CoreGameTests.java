@@ -10,6 +10,7 @@ import appeng.api.networking.crafting.*;
 import appeng.api.networking.security.IActionSource;
 import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.IStorageProvider;
@@ -40,6 +41,7 @@ import io.github.langqi99.aeallpattern.binding.BindingRecord;
 import io.github.langqi99.aeallpattern.linker.IncomingBuffer;
 import io.github.langqi99.aeallpattern.linker.PatternLinkerBlockEntity;
 import io.github.langqi99.aeallpattern.machine.MachineAdapterRegistry;
+import io.github.langqi99.aeallpattern.machine.PackagedAutoAggregateCompat;
 import io.github.langqi99.aeallpattern.recipe.RecipeIndexService;
 import io.github.langqi99.aeallpattern.recipe.RecipeFingerprint;
 import io.github.langqi99.aeallpattern.recipe.RecipeSnapshot;
@@ -2095,6 +2097,117 @@ public final class CoreGameTests {
                     "ME packaging provider lost recipes from a fully enabled aggregate pattern");
             helper.succeed();
         });
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 100)
+    public static void mePackagingProviderHonorsIgnoreInputNbt(GameTestHelper helper) {
+        var crafter = BuiltInRegistries.BLOCK.getOptional(
+                new ResourceLocation("packagedexcrafting", "ender_crafter"));
+        var providerBlock = BuiltInRegistries.BLOCK.getOptional(
+                new ResourceLocation("packagedauto", "packaging_provider"));
+        if (crafter.isEmpty() || providerBlock.isEmpty()) {
+            helper.succeed();
+            return;
+        }
+        BlockPos crafterPos = new BlockPos(0, 1, 0);
+        helper.setBlock(crafterPos, crafter.get());
+        BlockEntity machine = Objects.requireNonNull(blockEntity(helper, crafterPos));
+        var adapter = MachineAdapterRegistry.find(helper.getLevel(), machine).orElseThrow();
+        RecipeSnapshot snapshot = RecipeIndexService.catalog(helper.getLevel(), machine, adapter).recipes().get(0);
+        var server = helper.getLevel().getServer();
+        // A catalyst of its own, so this test does not replace the catalog other tests use.
+        AggregatePatternRef ref = AggregatePatternLibrary.get(server).put(server,
+                new ResourceLocation("aeallpattern", "ignore_nbt_packaged_test"),
+                "block.packagedexcrafting.ender_crafter", List.of(AggregateRecipe.from(snapshot)));
+        ItemStack strict = new ItemStack(ModItems.AGGREGATE_PATTERN.get());
+        ModDataComponents.setAggregatePattern(strict, ref);
+        ItemStack relaxed = strict.copy();
+        ModDataComponents.setAggregatePatternOptions(relaxed,
+                AggregatePatternOptions.fromFlags(AggregatePatternOptions.DEFAULT.flags() | 8192));
+
+        BlockPos providerPos = new BlockPos(1, 1, 0);
+        helper.setBlock(providerPos, providerBlock.get());
+        helper.setBlock(new BlockPos(1, 1, 1), AEBlocks.CREATIVE_ENERGY_CELL.block());
+        helper.runAfterDelay(5, () -> setPackagingProviderPattern(helper, providerPos, strict));
+        helper.runAfterDelay(15, () -> {
+            helper.assertFalse(packageInputAcceptsRenamedCopy(helper, providerPos),
+                    "package pattern accepted different NBT with the input option off");
+            setPackagingProviderPattern(helper, providerPos, relaxed);
+        });
+        helper.runAfterDelay(25, () -> {
+            helper.assertTrue(packageInputAcceptsRenamedCopy(helper, providerPos),
+                    "package pattern rejected same-item NBT variants with the input option on");
+            BlockEntity provider = Objects.requireNonNull(blockEntity(helper, providerPos));
+            for (IPatternDetails pattern : availablePackagingPatterns(provider)) {
+                if (!pattern.getClass().getName().endsWith("RecipeCraftingPatternDetails")) {
+                    continue;
+                }
+                for (IPatternDetails.IInput input : pattern.getInputs()) {
+                    AEItemKey packageKey = (AEItemKey) input.getPossibleInputs()[0].what();
+                    helper.assertFalse(input.isValid(renamedCopy(packageKey), helper.getLevel()),
+                            "unpackaging pattern accepted a package with different NBT");
+                }
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty")
+    public static void packageInputRelaxationKeepsTaggedItemsAndRecipeLeftovers(GameTestHelper helper) {
+        AEItemKey plain = AEItemKey.of(Items.DIAMOND_PICKAXE);
+        AEItemKey variant = renamedCopy(plain);
+        // A leftover that depends on the copy used, like PackagedAuto's crafting remainders.
+        IPatternDetails.IInput plainInput = new IPatternDetails.IInput() {
+            @Override public GenericStack[] getPossibleInputs() { return new GenericStack[]{new GenericStack(plain, 1)}; }
+            @Override public long getMultiplier() { return 1; }
+            @Override public boolean isValid(AEKey key, net.minecraft.world.level.Level level) { return key.equals(plain); }
+            @Override public AEKey getRemainingKey(AEKey key) { return key; }
+        };
+        IPatternDetails.IInput relaxed = PackagedAutoAggregateCompat.relaxPackageInput(plainInput, List.of());
+        helper.assertTrue(relaxed.isValid(variant, helper.getLevel()),
+                "plain package input did not accept a same-item NBT variant");
+        assertValueEqual(helper, relaxed.getRemainingKey(variant), plain,
+                "leftover followed the stored copy instead of the recipe's own item");
+
+        IPatternDetails.IInput taggedInput = new IPatternDetails.IInput() {
+            @Override public GenericStack[] getPossibleInputs() { return new GenericStack[]{new GenericStack(variant, 1)}; }
+            @Override public long getMultiplier() { return 1; }
+            @Override public boolean isValid(AEKey key, net.minecraft.world.level.Level level) { return key.equals(variant); }
+            @Override public AEKey getRemainingKey(AEKey key) { return null; }
+        };
+        helper.assertTrue(PackagedAutoAggregateCompat.relaxPackageInput(taggedInput, List.of()) == taggedInput,
+                "package input whose recipe item has NBT was relaxed");
+        helper.succeed();
+    }
+
+    /** True when the first item input of a package pattern accepts a renamed copy of its own item. */
+    private static boolean packageInputAcceptsRenamedCopy(GameTestHelper helper, BlockPos providerPos) {
+        BlockEntity provider = Objects.requireNonNull(blockEntity(helper, providerPos));
+        for (IPatternDetails pattern : availablePackagingPatterns(provider)) {
+            if (!pattern.getClass().getName().endsWith(".PackageCraftingPatternDetails")) {
+                continue;
+            }
+            IPatternDetails.IInput input = pattern.getInputs()[0];
+            AEItemKey key = (AEItemKey) input.getPossibleInputs()[0].what();
+            return input.isValid(renamedCopy(key), helper.getLevel());
+        }
+        throw new IllegalStateException("ME packaging provider published no package crafting pattern");
+    }
+
+    private static AEItemKey renamedCopy(AEItemKey key) {
+        ItemStack named = key.toStack();
+        named.setHoverName(Component.literal("NBT variant"));
+        return AEItemKey.of(named);
+    }
+
+    private static List<IPatternDetails> availablePackagingPatterns(BlockEntity provider) {
+        try {
+            return ((List<?>) provider.getClass().getMethod("getAvailablePatterns").invoke(provider)).stream()
+                    .map(IPatternDetails.class::cast)
+                    .toList();
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException("Unable to inspect the ME packaging provider", error);
+        }
     }
 
     private static void setPackagingProviderPattern(GameTestHelper helper, BlockPos pos, ItemStack stack) {
