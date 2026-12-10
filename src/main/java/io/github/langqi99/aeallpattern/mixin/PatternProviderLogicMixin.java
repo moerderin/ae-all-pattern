@@ -50,6 +50,9 @@ public abstract class PatternProviderLogicMixin {
     @org.spongepowered.asm.mixin.Unique
     private List<IPatternDetails> aeallpattern$lastPublished = List.of();
 
+    @org.spongepowered.asm.mixin.Unique
+    private Object aeallpattern$lastDoublingState;
+
     @Inject(method = "updatePatterns", at = @At("HEAD"), cancellable = true)
     private void aeallpattern$expandAggregatePatterns(CallbackInfo callback) {
         var blockEntity = host.getBlockEntity();
@@ -99,8 +102,13 @@ public abstract class PatternProviderLogicMixin {
         // Cancelling below also skips ExtendedAE Plus's TAIL inject that marks patterns for
         // Smart Doubling, so apply that marking here.
         SmartDoublingCompat.apply(this, patterns);
-        if (!aeallpattern$lastPublished.equals(patterns)) {
+        // Pattern equality ignores the Smart Doubling marks, and the planner reads them from the
+        // objects the grid already holds, so a toggle or limit change must also republish.
+        var doublingState = SmartDoublingCompat.state(this);
+        if (!aeallpattern$lastPublished.equals(patterns)
+                || !java.util.Objects.equals(aeallpattern$lastDoublingState, doublingState)) {
             aeallpattern$lastPublished = List.copyOf(patterns);
+            aeallpattern$lastDoublingState = doublingState;
             ICraftingProvider.requestUpdate(mainNode);
         }
         callback.cancel();

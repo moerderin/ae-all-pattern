@@ -54,6 +54,21 @@ public final class SmartDoublingCompat {
     private SmartDoublingCompat() {
     }
 
+    /**
+     * The provider's Smart Doubling setting as a comparable value (on/off and limit), or null
+     * when ExtendedAE Plus is absent.
+     */
+    public static Object state(Object providerLogic) {
+        if (HOLDER == null || !HOLDER.isInstance(providerLogic)) {
+            return null;
+        }
+        try {
+            return List.of(GET_DOUBLING.invoke(providerLogic), GET_LIMIT.invoke(providerLogic));
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            return null;
+        }
+    }
+
     /** Same marking as ExtendedAE Plus's PatternProviderLogicDoublingMixin. */
     public static void apply(Object providerLogic, List<IPatternDetails> patterns) {
         if (HOLDER == null || !HOLDER.isInstance(providerLogic)) {

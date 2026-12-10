@@ -128,6 +128,89 @@ public final class ProviderCompatibilityGameTests {
     }
 
     /**
+     * Turning Smart Doubling on after a provider has published its patterns must reach the
+     * planner. ExtendedAE Plus reads the marks on the pattern objects the grid holds, so the
+     * provider has to republish even though the pattern list itself did not change.
+     */
+    @GameTest(batch = "provider_compat", template = "empty", timeoutTicks = 400)
+    public static void smartDoublingToggleRepublishesPlainPatterns(GameTestHelper helper) {
+        Class<?> holder;
+        try {
+            holder = Class.forName("com.extendedae_plus.api.smartDoubling.ISmartDoublingHolder");
+        } catch (ClassNotFoundException absent) { helper.succeed(); return; }
+        var pos = new BlockPos(1, 1, 1);
+        helper.setBlock(pos, appeng.core.definitions.AEBlocks.PATTERN_PROVIDER.block());
+        helper.setBlock(pos.south(), appeng.core.definitions.AEBlocks.CREATIVE_ENERGY_CELL.block());
+        helper.runAfterDelay(10, () -> {
+            var provider = (appeng.blockentity.crafting.PatternProviderBlockEntity)
+                    helper.getLevel().getBlockEntity(helper.absolutePos(pos));
+            var logic = provider.getLogic();
+            helper.assertTrue(holder.isInstance(logic), "ExtendedAE Plus did not extend the provider logic");
+            var encoded = appeng.api.crafting.PatternDetailsHelper.encodeProcessingPattern(
+                    new GenericStack[] {new GenericStack(AEItemKey.of(Items.COBBLESTONE), 1)},
+                    new GenericStack[] {new GenericStack(AEItemKey.of(Items.STONE), 1)});
+            logic.getPatternInv().setItemDirect(0, encoded);
+            logic.updatePatterns();
+            waitForPlainPattern(helper, provider, holder, 0);
+        });
+    }
+
+    private static void waitForPlainPattern(GameTestHelper helper,
+            appeng.blockentity.crafting.PatternProviderBlockEntity provider, Class<?> holder, int attempts) {
+        var grid = provider.getMainNode().getGrid();
+        if (grid != null && grid.getCraftingService().isCraftable(AEItemKey.of(Items.STONE))) {
+            try {
+                // Published with Smart Doubling off; now switch it on, as the GUI toggle does.
+                holder.getMethod("eap$setSmartDoubling", boolean.class).invoke(provider.getLogic(), true);
+            } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+            // Let the grid apply any requested crafting-provider update before planning.
+            helper.runAfterDelay(5, () -> {
+                var service = provider.getMainNode().getGrid().getCraftingService();
+                var requester = new appeng.api.networking.crafting.ICraftingSimulationRequester() {
+                    @Override
+                    public appeng.api.networking.security.IActionSource getActionSource() {
+                        return appeng.api.networking.security.IActionSource.ofMachine(provider);
+                    }
+
+                    @Override
+                    public appeng.api.networking.IGridNode getGridNode() {
+                        return provider.getMainNode().getNode();
+                    }
+                };
+                var future = service.beginCraftingCalculation(helper.getLevel(), requester,
+                        AEItemKey.of(Items.STONE), 64,
+                        appeng.api.networking.crafting.CalculationStrategy.REPORT_MISSING_ITEMS);
+                awaitPlainPlan(helper, future, 0);
+            });
+            return;
+        }
+        helper.assertTrue(attempts < 60, "plain pattern was never published to the grid");
+        helper.runAfterDelay(2, () -> waitForPlainPattern(helper, provider, holder, attempts + 1));
+    }
+
+    private static void awaitPlainPlan(GameTestHelper helper,
+            java.util.concurrent.Future<appeng.api.networking.crafting.ICraftingPlan> future, int attempts) {
+        if (!future.isDone()) {
+            helper.assertTrue(attempts < 60, "crafting calculation timed out");
+            helper.runAfterDelay(2, () -> awaitPlainPlan(helper, future, attempts + 1));
+            return;
+        }
+        try {
+            var times = future.get().patternTimes();
+            helper.assertTrue(times.size() == 1, "expected one planned pattern, got " + times);
+            var entry = times.entrySet().iterator().next();
+            long perCraft = entry.getKey().getOutputs()[0].amount();
+            long crafts = entry.getValue();
+            helper.assertTrue(perCraft == 64 && crafts == 1,
+                    "Smart Doubling turned on after publishing must plan one 64x craft, got "
+                            + crafts + " x " + perCraft);
+            helper.succeed();
+        } catch (java.util.concurrent.ExecutionException | InterruptedException e) {
+            helper.fail("crafting calculation failed: " + e);
+        }
+    }
+
+    /**
      * Aggregate children are AggregatePatternDetails wrappers, not AEProcessingPattern, so neither
      * ExtendedAE Plus's marking nor its planner split ever saw them. With Smart Doubling on, a
      * request for 64 must plan one 64x craft; with it off, 64 single crafts. The scaled pattern
