@@ -73,7 +73,7 @@ jobs:
           path: release-jars
       - run: pip install minecraft-launcher-lib==8.0
       - name: Launch packaged mod in production Forge
-        run: xvfb-run --auto-servernum python tools/production_client_smoke.py --jar release-jars/aeallpattern-*.jar --directory production-client ${{ matrix.arguments }}
+        run: xvfb-run --auto-servernum python tools/production_client_smoke.py --jar release-jars/aeallpattern-*.jar --directory production-client --disable-early-window ${{ matrix.arguments }}
       - name: Upload production logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -196,7 +196,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Start the real client and exit after the title screen
         run: |
-          mkdir -p run
+          mkdir -p run/config
+          echo 'earlyWindowControl = false' > run/config/fml.toml
           # A fresh run directory makes vanilla open the accessibility onboarding
           # screen instead of the title screen, so the smoke test never fires.
           echo 'onboardAccessibility:false' > run/options.txt
