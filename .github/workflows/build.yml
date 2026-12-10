@@ -195,7 +195,12 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - name: Start the real client and exit after the title screen
-        run: xvfb-run --auto-servernum ./gradlew runClient ${{ matrix.properties }} --stacktrace
+        run: |
+          mkdir -p run
+          # A fresh run directory makes vanilla open the accessibility onboarding
+          # screen instead of the title screen, so the smoke test never fires.
+          echo 'onboardAccessibility:false' > run/options.txt
+          timeout 600s xvfb-run --auto-servernum ./gradlew runClient ${{ matrix.properties }} --stacktrace
       - name: Verify smoke-test completion marker
         run: grep -F 'CLIENT_SMOKE_TEST_PASSED' run/logs/latest.log
       - name: Upload client failure logs
